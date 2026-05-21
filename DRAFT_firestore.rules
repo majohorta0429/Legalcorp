@@ -1,0 +1,89 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function getUserData(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function isMemberOfFirm(firmId) {
+      return isSignedIn() && getUserData(request.auth.uid).firmId == firmId;
+    }
+
+    function isFirmOwner(firmId) {
+      return isMemberOfFirm(firmId) && getUserData(request.auth.uid).role == 'DUENO';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Firms
+    match /firms/{firmId} {
+      // Firms can be created by a new owner during registration
+      // If the firm doesn't exist yet, we allow creation if the user is about to become the owner
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow read: if isSignedIn() && isMemberOfFirm(firmId);
+    }
+
+    // Users
+    match /users/{userId} {
+      function isValidUser(data) {
+        return data.nombre is string && data.nombre.size() <= 100 &&
+               data.empresa is string && data.empresa.size() <= 100 &&
+               data.cargo is string && data.cargo.size() <= 100 &&
+               data.role in ['DUENO', 'DEPENDIENTE'] &&
+               isValidId(data.firmId) &&
+               data.email is string;
+      }
+
+      // Allow users to read their own profile or profiles in the same firm
+      allow read: if isSignedIn() && (request.auth.uid == userId || getUserData(request.auth.uid).firmId == resource.data.firmId);
+      
+      // Allow profile creation during sign up (if no profile exists)
+      allow create: if isSignedIn() && request.auth.uid == userId && isValidUser(request.resource.data);
+      
+      // Only Owners can create other users in their firm
+      // Or an admin (if we had one)
+      // Note: The owner creates the profile, but the user must already have an Auth account.
+      // In this app, we'll likely have the owner invite or create them.
+      
+      allow update: if isSignedIn() && (
+        // Self-update limited to non-role fields
+        (request.auth.uid == userId && request.resource.data.role == resource.data.role && request.resource.data.firmId == resource.data.firmId && isValidUser(request.resource.data)) ||
+        // Firm Owner can update roles of their employees
+        (isFirmOwner(resource.data.firmId) && isValidUser(request.resource.data))
+      );
+    }
+
+    // Watchlist (Subcollection of Firms)
+    match /firms/{firmId}/watchlist/{itemId} {
+      function isValidProcess(data) {
+        return data.radicacion is string && data.radicacion.size() == 23 &&
+               data.idProceso is int &&
+               data.addedBy == request.auth.uid &&
+               data.firmId == firmId;
+      }
+
+      // Read: Any member of the firm
+      allow read, list: if isSignedIn() && isMemberOfFirm(firmId);
+
+      // Create/Delete: Only Owners can "buscar" (add) and "eliminar"
+      allow create: if isSignedIn() && isFirmOwner(firmId) && isValidProcess(request.resource.data);
+      allow delete: if isSignedIn() && isFirmOwner(firmId);
+      
+      // Update: Maybe needed for metadata updates?
+      allow update: if isSignedIn() && isFirmOwner(firmId) && isValidProcess(request.resource.data);
+    }
+  }
+}

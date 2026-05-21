@@ -1,0 +1,99 @@
+{
+  "entities": {
+    "Firm": {
+      "title": "Firm",
+      "description": "Represents a law firm / company",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "ownerUid": { "type": "string" }
+      },
+      "required": ["name", "createdAt", "ownerUid"]
+    },
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Professional profile and role of a user",
+      "type": "object",
+      "properties": {
+        "nombre": { "type": "string" },
+        "empresa": { "type": "string" },
+        "cargo": { "type": "string" },
+        "role": { "type": "string", "enum": ["DUENO", "DEPENDIENTE"] },
+        "firmId": { "type": "string" },
+        "email": { "type": "string", "format": "email" }
+      },
+      "required": ["nombre", "empresa", "cargo", "role", "firmId", "email"]
+    },
+    "WatchlistItem": {
+      "title": "Watchlist Item",
+      "description": "A legal process being tracked by a firm",
+      "type": "object",
+      "properties": {
+        "radicacion": { "type": "string" },
+        "idProceso": { "type": "integer" },
+        "lastUpdate": { "type": "string", "format": "date-time" },
+        "addedAt": { "type": "string", "format": "date-time" },
+        "firmId": { "type": "string" },
+        "addedBy": { "type": "string" },
+        "isVisibleToMembers": { "type": "boolean" },
+        "data": { "type": "object" }
+      },
+      "required": ["radicacion", "idProceso", "lastUpdate", "addedAt", "firmId", "addedBy", "data"]
+    },
+    "SupportTicket": {
+      "title": "Support Ticket",
+      "description": "User reported inconsistency or technical error",
+      "type": "object",
+      "properties": {
+        "asunto": { "type": "string" },
+        "mensaje": { "type": "string" },
+        "prioridad": { "type": "string", "enum": ["baja", "media", "alta"] },
+        "tipo": { "type": "string" },
+        "radicadoTarget": { "type": "string" },
+        "idProcesoTarget": { "type": "string" },
+        "uid": { "type": "string" },
+        "userEmail": { "type": "string" },
+        "firmId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["asunto", "mensaje", "prioridad", "tipo", "radicadoTarget", "idProcesoTarget", "uid", "userEmail", "firmId", "createdAt"]
+    },
+    "NotificationItem": {
+      "title": "Notification Item",
+      "description": "Activity stream and process notifications for a firm",
+      "type": "object",
+      "properties": {
+        "message": { "type": "string" },
+        "type": { "type": "string", "enum": ["collaborator_created", "collaborator_first_login", "note_added", "tag_updated", "court_act", "other"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "readBy": { "type": "array" },
+        "refId": { "type": "string" },
+        "radicacion": { "type": "string" }
+      },
+      "required": ["message", "type"]
+    }
+  },
+  "firestore": {
+    "firms/{firmId}": {
+      "schema": "Firm",
+      "description": "Collection of law firms"
+    },
+    "users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Detailed profiles for every registered user"
+    },
+    "firms/{firmId}/watchlist/{itemId}": {
+      "schema": "WatchlistItem",
+      "description": "Processes being tracked by specific firms"
+    },
+    "firms/{firmId}/notifications/{notifId}": {
+      "schema": "NotificationItem",
+      "description": "Activity alerts for the firm"
+    },
+    "support_tickets/{ticketId}": {
+      "schema": "SupportTicket",
+      "description": "User reported issues"
+    }
+  }
+}

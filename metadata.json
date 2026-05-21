@@ -1,0 +1,6 @@
+{
+  "name": "MajoJustiAlert",
+  "description": "Sistema avanzado de vigilancia judicial con roles diferenciados para dueños de firma y dependientes, persistencia en la nube y análisis de actuaciones con IA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

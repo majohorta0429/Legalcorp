@@ -1,0 +1,8 @@
+{
+  "name": "Justi Alert",
+  "description": "Aplicación para la gestión y seguimiento automático de procesos judiciales en línea con notificaciones inteligentes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

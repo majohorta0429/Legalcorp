@@ -1,0 +1,132 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function getUserData(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    function isMemberOfFirm(firmId) {
+      return isSignedIn() && getUserData(request.auth.uid).firmId == firmId;
+    }
+
+    function isFirmOwner(firmId) {
+      return isMemberOfFirm(firmId) && getUserData(request.auth.uid).role == 'DUENO';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    match /firms/{firmId} {
+      allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
+      allow read: if isSignedIn() && isMemberOfFirm(firmId);
+    }
+
+    match /users/{userId} {
+      function isValidUser(data) {
+        return data.nombre is string && data.nombre.size() <= 100 &&
+               data.empresa is string && data.empresa.size() <= 100 &&
+               data.cargo is string && data.cargo.size() <= 100 &&
+               data.role in ['DUENO', 'DEPENDIENTE'] &&
+               isValidId(data.firmId) &&
+               data.email is string &&
+               (!data.keys().hasAny(['celular']) || (data.celular is string && data.celular.size() <= 30)) &&
+               (!data.keys().hasAny(['ciudad']) || (data.ciudad is string && data.ciudad.size() <= 100)) &&
+               (!data.keys().hasAny(['linkedin']) || (data.linkedin is string && data.linkedin.size() <= 500)) &&
+               (!data.keys().hasAny(['paginaWeb']) || (data.paginaWeb is string && data.paginaWeb.size() <= 500)) &&
+               (!data.keys().hasAny(['theme']) || (data.theme is string && data.theme.size() <= 20)) &&
+               (!data.keys().hasAny(['lastLogin']) || (data.lastLogin is string && data.lastLogin.size() <= 100)) &&
+               (!data.keys().hasAny(['loginHistory']) || (data.loginHistory is list && data.loginHistory.size() <= 20)) &&
+               (!data.keys().hasAny(['needsOnboarding']) || data.needsOnboarding is bool) &&
+               (!data.keys().hasAny(['permissions']) || (data.permissions is map));
+      }
+
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && (
+        (request.auth.uid == userId && isValidUser(request.resource.data)) ||
+        (isFirmOwner(request.resource.data.firmId) && isValidUser(request.resource.data))
+      );
+      allow update: if isSignedIn() && (
+        (request.auth.uid == userId && request.resource.data.role == resource.data.role && request.resource.data.firmId == resource.data.firmId && isValidUser(request.resource.data)) ||
+        (isFirmOwner(resource.data.firmId) && isValidUser(request.resource.data)) ||
+        (getUserData(request.auth.uid).role == 'DUENO' && request.resource.data.firmId == getUserData(request.auth.uid).firmId && request.resource.data.role == 'DEPENDIENTE' && isValidUser(request.resource.data))
+      );
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isFirmOwner(resource.data.firmId));
+    }
+
+    match /firms/{firmId}/watchlist/{itemId} {
+      function isValidProcess(data) {
+        return data.radicacion is string && data.radicacion.size() == 23 &&
+               (data.idProceso is int || data.idProceso is string) &&
+               data.firmId == firmId &&
+               (!data.keys().hasAny(['isVisibleToMembers']) || data.isVisibleToMembers is bool) &&
+               (!data.keys().hasAny(['privateNote']) || (data.privateNote is string && data.privateNote.size() <= 5000)) &&
+               (!data.keys().hasAny(['categoria']) || (data.categoria is string && data.categoria.size() <= 50)) &&
+               (!data.keys().hasAny(['allowedUsers']) || (data.allowedUsers is list && data.allowedUsers.size() <= 100));
+      }
+
+      allow read: if isSignedIn() && isMemberOfFirm(firmId);
+
+      allow create: if isSignedIn() && isMemberOfFirm(firmId) && (
+        isFirmOwner(firmId) || 
+        getUserData(request.auth.uid).get('permissions', {}).get('canCreateManual', true) == true
+      ) && isValidProcess(request.resource.data);
+
+      allow delete: if isSignedIn() && isMemberOfFirm(firmId) && (
+        isFirmOwner(firmId) || 
+        getUserData(request.auth.uid).get('permissions', {}).get('canDeleteProcesses', false) == true
+      );
+
+      allow update: if isSignedIn() && isMemberOfFirm(firmId) && (
+        isFirmOwner(firmId) || (
+          (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['privateNote']) || 
+           getUserData(request.auth.uid).get('permissions', {}).get('canEditNotes', true) == true)
+        )
+      ) && isValidProcess(request.resource.data);
+    }
+
+    match /firms/{firmId}/events/{eventId} {
+      allow read, write: if isSignedIn() && isMemberOfFirm(firmId);
+    }
+
+    match /firms/{firmId}/notifications/{notifId} {
+      function isValidNotification(data) {
+        return data.message is string && data.message.size() <= 1000 &&
+               data.type in ['collaborator_created', 'collaborator_first_login', 'note_added', 'tag_updated', 'court_act', 'other'] &&
+               (!data.keys().hasAny(['readBy']) || (data.readBy is list && data.readBy.size() <= 100)) &&
+               (!data.keys().hasAny(['refId']) || (data.refId is string && data.refId.size() <= 128)) &&
+               (!data.keys().hasAny(['radicacion']) || (data.radicacion is string && data.radicacion.size() <= 128));
+      }
+
+      allow read: if isSignedIn() && isMemberOfFirm(firmId);
+      allow create: if isSignedIn() && isMemberOfFirm(firmId) && isValidNotification(request.resource.data) && request.resource.data.createdAt == request.time;
+      allow update: if isSignedIn() && isMemberOfFirm(firmId) && isValidNotification(request.resource.data) && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isSignedIn() && isFirmOwner(firmId);
+    }
+
+    match /support_tickets/{ticketId} {
+      function isValidTicket(data) {
+        return data.asunto is string && data.asunto.size() <= 250 &&
+               data.mensaje is string && data.mensaje.size() <= 3000 &&
+               data.prioridad in ['baja', 'media', 'alta'] &&
+               data.tipo is string &&
+               data.radicadoTarget is string &&
+               data.idProcesoTarget is string &&
+               data.userEmail is string &&
+               data.firmId is string &&
+               (data.uid == request.auth.uid || data.uid == 'anonymous') &&
+               data.createdAt == request.time;
+      }
+      allow create: if isSignedIn() && isValidTicket(request.resource.data);
+    }
+  }
+}

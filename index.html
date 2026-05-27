@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <script>
+      // Suppression for platform-specific fetch getter error
+      (function() {
+        const isFetchError = (msg) => typeof msg === 'string' && (msg.includes('property fetch') || (msg.includes('fetch') && msg.includes('getter')));
+        
+        // Try to preemptively handle the fetch assignment if possible
+        try {
+          const originalFetch = window.fetch;
+          Object.defineProperty(window, 'fetch', {
+            configurable: true,
+            enumerable: true,
+            get: () => originalFetch,
+            set: (v) => { console.warn("Attempted to overwrite window.fetch suppressed"); }
+          });
+        } catch (e) {}
+
+        const handler = (e) => {
+          const msg = (e && e.message) || (e && e.reason && e.reason.message) || "";
+          if (isFetchError(msg)) {
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            if (e.stopPropagation) e.stopPropagation();
+            if (e.preventDefault) e.preventDefault();
+            return true;
+          }
+          return false;
+        };
+
+        window.addEventListener('error', handler, true);
+        window.addEventListener('unhandledrejection', handler, true);
+
+        const originalError = window.onerror;
+        window.onerror = function(message, source, lineno, colno, error) {
+          if (isFetchError(message)) return true;
+          if (originalError) return originalError.apply(this, arguments);
+        };
+      })();
+    </script>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MajoJustiAlert - Seguimiento Procesal</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

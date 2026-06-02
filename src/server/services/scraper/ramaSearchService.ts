@@ -31,6 +31,19 @@ export async function searchProcess(radicacion: string) {
       });
       
       const page = await context.newPage();
+      await page.route("**/*", (route) => {
+  const resourceType = route.request().resourceType();
+
+  if (
+    resourceType === "image" ||
+    resourceType === "font" ||
+    resourceType === "media"
+  ) {
+    return route.abort();
+  }
+
+  return route.continue();
+});
 
       // Interceptores para capturar datos de la lista y del detalle
       let capturedList: any = null;
@@ -64,16 +77,20 @@ export async function searchProcess(radicacion: string) {
               console.log(`[${executionId}] [${timestamp}] API SUJETOS: ¡DATOS CAPTURADOS!`);
             }
           } catch (e) {
-            // No es JSON o error al parsear
           }
         }
       });
 
+      // console.log(`[${executionId}] 2. Navegando a la Rama Judicial...`);
+      // await page.goto(RAMA_FRONTEND_URL, { 
+      //   waitUntil: 'networkidle',
+      //   timeout: 60000 
+      // });
       console.log(`[${executionId}] 2. Navegando a la Rama Judicial...`);
-      await page.goto(RAMA_FRONTEND_URL, { 
-        waitUntil: 'networkidle',
-        timeout: 60000 
-      });
+      await page.goto(RAMA_FRONTEND_URL, {
+  waitUntil: "domcontentloaded",
+  timeout: 30000
+});
 
       console.log(`[${executionId}] 3. Llenando formulario...`);
       
@@ -118,10 +135,10 @@ export async function searchProcess(radicacion: string) {
       let foundVisually = false;
       
       while (listRetries < 25) {
-        if (capturedList && capturedList.procesos?.length > 0) {
-          await new Promise(r => setTimeout(r, 3000)); // Espera renderizado
-          break;
-        }
+        // if (capturedList && capturedList.procesos?.length > 0) {
+        //   await new Promise(r => setTimeout(r, 3000)); // Espera renderizado
+        //   break;
+        // }
         
         // Verificación visual de botones de radicado
         const count = await page.locator('button.v-btn').filter({ hasText: cleanRadicacion }).count();
@@ -148,38 +165,42 @@ export async function searchProcess(radicacion: string) {
       if (!capturedList || !capturedList.procesos?.length) {
         return {procesos: [],  cantidad: 0,  message: "No se encontraron procesos."};
       }
+console.log(
+  `[${executionId}] ID PROCESO ENCONTRADO:`,
+  capturedList.procesos[0]?.idProceso
+);
+        console.log(`[${executionId}] 6. Accediendo al detalle...`);
 
-      console.log(`[${executionId}] 6. Accediendo al detalle...`);
-      
-      let scrapeData: any = null;
-      try {
-        // Intentamos localizar el botón del radicado usando el texto limpio
-        const radicadoBtn = page.locator('button.v-btn, a').filter({ hasText: cleanRadicacion }).first();
-        
-        const isVisible = await radicadoBtn.isVisible({ timeout: 10000 }).catch(() => false);
-        
-        if (isVisible) {
-          console.log(`[${executionId}] - Botón radicado visible. Iniciando secuencia de click...`);
-          await radicadoBtn.scrollIntoViewIfNeeded();
-          await page.waitForTimeout(500);
-          await radicadoBtn.click({ delay: 100 });
-          console.log(`[${executionId}] - Click exitoso. Esperando detalle...`);
-        } else {
-          // Fallback final a búsqueda por DOM manual si el locator falla
-          console.log(`[${executionId}] - Locator no visualiza el botón. Usando fallback manual...`);
-          const found = await page.evaluate(`(rad) => {
-            const el = Array.from(document.querySelectorAll('button.v-btn, td, span, a'))
-              .find(e => e.innerText.replace(/\\D/g, "").includes(rad));
-            if (el) {
-              el.scrollIntoView();
-              el.click();
-              return true;
+        let scrapeData: any = null;
+
+        try {
+
+          const processId = capturedList.procesos[0]?.idProceso;
+
+          console.log(
+  `[${executionId}] ID PROCESO DETALLE:`,
+  processId
+);
+
+if (!processId) {
+  throw new Error("idProceso no encontrado");
+}
+
+          // console.log(
+          //   `[${executionId}] Navegando directamente al proceso ID ${processId}`
+          // );
+
+          await page.goto(
+            `${RAMA_FRONTEND_URL}/Procesos/Detalle/${processId}`,
+            {
+              waitUntil: "networkidle",
+              timeout: 60000
             }
-            return false;
-          }`, cleanRadicacion);
-          console.log(`[${executionId}] - Fallback manual exitoso: ${found}`);
-        }
-        
+          );
+
+  await page.waitForTimeout(3000);
+
+
         // Esperar elementos clave del detalle para confirmar renderizado SPA
         console.log(`[${executionId}] - Esperando renderizado de secciones del detalle...`);
         await page.waitForSelector(':text("DATOS DEL PROCESO"), :text("SUJETOS PROCESALES"), :text("INFORMACIÓN DEL PROCESO"), .table-actuaciones', { 
@@ -532,6 +553,4 @@ export async function searchProcess(radicacion: string) {
         await browser.close();
       }
     }
-}
-
-
+  }

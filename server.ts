@@ -8,7 +8,7 @@ import aiRoutes from "./src/server/routes/aiRoutes";
 import emailRoutes from "./src/server/routes/emailRoutes";
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
   app.use(cors());

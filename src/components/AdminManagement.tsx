@@ -262,10 +262,27 @@ export const AdminManagement: React.FC<AdminManagementProps> = ({
               uid: foundDoc.id,
               ...foundDoc.data()
             } as any;
+            
             setExistingUserToLink(foundUser);
-            setErrorMsg(`El correo '${newEmail.trim()}' ya pertenece a un usuario registrado (${foundUser.nombre}). ¿Deseas vincularlo a tu firma como Dependiente Judicial?`);
+            if (foundUser.role === 'D_ELIMINADO') {
+              setErrorMsg(`El correo '${newEmail.trim()}' pertenece a un colaborador retirado o desactivado (${foundUser.nombre}). ¿Deseas REACTIVARLO para volver a habilitarle el acceso a tu firma como Dependiente Judicial?`);
+            } else if (foundUser.firmId === userProfile.firmId) {
+              setErrorMsg(`El correo '${newEmail.trim()}' ya pertenece a un colaborador activo de tu firma (${foundUser.nombre}) con cargo ${foundUser.cargo}.`);
+              setExistingUserToLink(null);
+            } else {
+              setErrorMsg(`El correo '${newEmail.trim()}' ya pertenece a un usuario registrado (${foundUser.nombre}). ¿Deseas vincularlo a tu firma como Dependiente Judicial?`);
+            }
           } else {
-            setErrorMsg('El correo electrónico ya está registrado en Firebase Auth, pero no posee perfil en base de datos. Pídele que inicie sesión o contacte a soporte.');
+            // El usuario existe en Auth pero no tiene profile en firestore.
+            // Permitimos al dueño autorizarlo de forma segura creando un registro en pending_activations.
+            const synthUser = {
+              uid: 'PENDING_ACTIVATION',
+              email: newEmail.trim().toLowerCase(),
+              nombre: newNombre.trim() || 'Nuevo Colaborador',
+              cargo: newCargo.trim() || 'Dependiente',
+            };
+            setExistingUserToLink(synthUser);
+            setErrorMsg(`El correo '${newEmail.trim()}' ya está registrado en el sistema de autenticación pero no tiene un perfil activo. ¿Deseas autorizar la creación automática de su perfil al iniciar sesión en tu firma?`);
           }
         } catch (searchErr: any) {
           setErrorMsg(`Error al validar perfil de usuario existente: ${searchErr.message}`);
@@ -296,27 +313,41 @@ export const AdminManagement: React.FC<AdminManagementProps> = ({
     setErrorMsg(null);
     setSuccessMsg(null);
     try {
-      const docRef = doc(db, 'users', existingUserToLink.uid);
-      const updatedProfile = {
-        ...existingUserToLink,
-        role: 'DEPENDIENTE',
-        firmId: userProfile.firmId,
-        empresa: userProfile.empresa,
-        needsOnboarding: true, // Let them update details too
-        permissions: {
-          canCreateManual: true,
-          canDeleteProcesses: false,
-          canEditNotes: true,
-          canToggleVisibility: true,
-          canCreateTags: true
-        }
-      };
-      
-      // Remove local 'uid' key so it isn't stored inside document fields
-      delete updatedProfile.uid;
+      if (existingUserToLink.uid === 'PENDING_ACTIVATION') {
+        const emailKey = existingUserToLink.email.toLowerCase();
+        await setDoc(doc(db, 'pending_activations', emailKey), {
+          nombre: existingUserToLink.nombre,
+          cargo: existingUserToLink.cargo,
+          firmId: userProfile.firmId,
+          empresa: userProfile.empresa,
+          email: emailKey,
+          createdAt: serverTimestamp()
+        });
+        
+        setSuccessMsg(`¡Acceso autorizado! Se ha creado una pre-activación para '${existingUserToLink.email}'. El colaborador ya puede iniciar sesión en la plataforma y su perfil se creará de forma automática.`);
+      } else {
+        const docRef = doc(db, 'users', existingUserToLink.uid);
+        const updatedProfile = {
+          ...existingUserToLink,
+          role: 'DEPENDIENTE',
+          firmId: userProfile.firmId,
+          empresa: userProfile.empresa,
+          needsOnboarding: true, // Let them update details too
+          permissions: {
+            canCreateManual: true,
+            canDeleteProcesses: false,
+            canEditNotes: true,
+            canToggleVisibility: true,
+            canCreateTags: true
+          }
+        };
+        
+        // Remove local 'uid' key so it isn't stored inside document fields
+        delete updatedProfile.uid;
 
-      await setDoc(docRef, updatedProfile);
-      setSuccessMsg(`¡El dependiente ${existingUserToLink.nombre} ha sido vinculado con éxito a tu firma!`);
+        await setDoc(docRef, updatedProfile);
+        setSuccessMsg(`¡El dependiente ${existingUserToLink.nombre} ha sido reactivado y vinculado con éxito a tu firma!`);
+      }
       setExistingUserToLink(null);
       setNewNombre('');
       setNewCargo('');
@@ -350,7 +381,11 @@ export const AdminManagement: React.FC<AdminManagementProps> = ({
     setEmployeeToDelete(null);
 
     try {
-      await deleteDoc(doc(db, 'users', uid));
+      await setDoc(doc(db, 'users', uid), {
+        role: 'D_ELIMINADO',
+        firmId: null,
+        empresa: null
+      }, { merge: true });
       setSuccessMsg(`El colaborador ${name} ha sido retirado de la firma.`);
       if (selectedEmployee?.uid === uid) {
         setSelectedEmployee(null);
@@ -759,8 +794,20 @@ export const AdminManagement: React.FC<AdminManagementProps> = ({
 
                   {existingUserToLink ? (
                     <div className="p-4 bg-blue-500/10 border border-blue-500/20 rounded-2xl space-y-3 mt-4">
-                      <p className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                        Hemos localizado un perfil de usuario para <strong className={isDark ? 'text-white' : 'text-slate-900'}>{existingUserToLink.nombre}</strong> ({existingUserToLink.email}). ¿Confirmas que deseas asociar esta cuenta existente como dependiente de tu firma?
+                      <p className={`text-xs leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                        {existingUserToLink.uid === 'PENDING_ACTIVATION' ? (
+                          <span>
+                            Hemos detectado que <strong className={isDark ? 'text-white' : 'text-slate-900'}>{existingUserToLink.nombre}</strong> ({existingUserToLink.email}) tiene una cuenta activa pero sin perfil. ¿Confirmas autorizar y habilitar la creación automática de su perfil al iniciar sesión en tu firma?
+                          </span>
+                        ) : existingUserToLink.role === 'D_ELIMINADO' ? (
+                          <span>
+                            Este colaborador (<strong className={isDark ? 'text-white' : 'text-slate-900'}>{existingUserToLink.nombre}</strong>) se encuentra retirado de la firma de manera inactiva. ¿Confirmas que deseas <strong>REACTIVAR</strong> su cuenta y devolverle el acceso a tu despacho?
+                          </span>
+                        ) : (
+                          <span>
+                            Hemos localizado un perfil de usuario para <strong className={isDark ? 'text-white' : 'text-slate-900'}>{existingUserToLink.nombre}</strong> ({existingUserToLink.email}). ¿Confirmas que deseas asociar esta cuenta existente como dependiente de tu firma?
+                          </span>
+                        )}
                       </p>
                       <div className="flex gap-2">
                         <button
@@ -783,7 +830,13 @@ export const AdminManagement: React.FC<AdminManagementProps> = ({
                           ) : (
                             <UserPlus className="w-3.5 h-3.5" />
                           )}
-                          <span>Sí, Vincular Cuenta</span>
+                          <span>
+                            {existingUserToLink.uid === 'PENDING_ACTIVATION' 
+                              ? 'Sí, Autorizar Acceso' 
+                              : existingUserToLink.role === 'D_ELIMINADO' 
+                                ? 'Sí, Reactivar Acceso' 
+                                : 'Sí, Vincular Cuenta'}
+                          </span>
                         </button>
                       </div>
                     </div>

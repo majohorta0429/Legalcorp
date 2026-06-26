@@ -1,3 +1,5 @@
+// TEST_BASE_CORRECTA_2026
+// OSCAR_TEST_FIRESTORE_2026
 rules_version = '2';
 
 service cloud.firestore {
@@ -26,6 +28,38 @@ service cloud.firestore {
       return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isAdmin() {
+      return isSignedIn() && (request.auth.token.email == 'otorresmacias0609@gmail.com' || request.auth.token.email == 'terecomiendaoscar@gmail.com');
+    }
+
+    match /activation_codes/{codeId} {
+      function isValidActivationCode(data) {
+        return data.code is string && data.code.size() <= 100 &&
+               data.plan in ['premium', 'business', 'total', 'PLAN_ANUAL_PRUEBA'] &&
+               data.used is bool &&
+               (!data.keys().hasAny(['usedBy']) || (data.usedBy is string && data.usedBy.size() <= 128)) &&
+               (!data.keys().hasAny(['usedByEmail']) || (data.usedByEmail is string && data.usedByEmail.size() <= 320)) &&
+               (!data.keys().hasAny(['createdAt']) || (data.createdAt is string && data.createdAt.size() <= 100)) &&
+               (!data.keys().hasAny(['usedAt']) || (data.usedAt is string && data.usedAt.size() <= 100));
+      }
+
+      allow read: if isSignedIn();
+      allow create: if isAdmin() && isValidActivationCode(request.resource.data);
+      allow delete: if isAdmin();
+      allow update: if (
+        isAdmin() && isValidActivationCode(request.resource.data)
+      ) || (
+        isSignedIn() &&
+        isValidActivationCode(request.resource.data) &&
+        resource.data.used == false &&
+        request.resource.data.used == true &&
+        request.resource.data.usedBy == request.auth.uid &&
+        request.resource.data.usedByEmail == request.auth.token.email &&
+        request.resource.data.plan == resource.data.plan &&
+        request.resource.data.code == resource.data.code
+      );
+    }
+
     match /firms/{firmId} {
       allow create: if isSignedIn() && request.resource.data.ownerUid == request.auth.uid;
       allow read: if isSignedIn() && isMemberOfFirm(firmId);
@@ -34,11 +68,17 @@ service cloud.firestore {
     match /users/{userId} {
       function isValidUser(data) {
         return data.nombre is string && data.nombre.size() <= 100 &&
-               data.empresa is string && data.empresa.size() <= 100 &&
-               data.cargo is string && data.cargo.size() <= 100 &&
-               data.role in ['DUENO', 'DEPENDIENTE'] &&
-               isValidId(data.firmId) &&
                data.email is string &&
+               (
+                 (data.role in ['DUENO', 'DEPENDIENTE'] &&
+                  (!data.keys().hasAny(['empresa']) || data.empresa == null || (data.empresa is string && data.empresa.size() <= 100)) &&
+                  (!data.keys().hasAny(['cargo']) || data.cargo == null || (data.cargo is string && data.cargo.size() <= 100)) &&
+                  isValidId(data.firmId)) ||
+                 (data.role == 'D_ELIMINADO' &&
+                  (!data.keys().hasAny(['firmId']) || data.firmId == null || isValidId(data.firmId)) &&
+                  (!data.keys().hasAny(['empresa']) || data.empresa == null || (data.empresa is string && data.empresa.size() <= 100)) &&
+                  (!data.keys().hasAny(['cargo']) || data.cargo == null || (data.cargo is string && data.cargo.size() <= 100)))
+               ) &&
                (!data.keys().hasAny(['celular']) || (data.celular is string && data.celular.size() <= 30)) &&
                (!data.keys().hasAny(['ciudad']) || (data.ciudad is string && data.ciudad.size() <= 100)) &&
                (!data.keys().hasAny(['linkedin']) || (data.linkedin is string && data.linkedin.size() <= 500)) &&
@@ -56,11 +96,19 @@ service cloud.firestore {
         (isFirmOwner(request.resource.data.firmId) && isValidUser(request.resource.data))
       );
       allow update: if isSignedIn() && (
+        isAdmin() ||
         (request.auth.uid == userId && request.resource.data.role == resource.data.role && request.resource.data.firmId == resource.data.firmId && isValidUser(request.resource.data)) ||
+        (request.auth.uid == userId && request.resource.data.role == 'D_ELIMINADO' && isValidUser(request.resource.data)) ||
         (isFirmOwner(resource.data.firmId) && isValidUser(request.resource.data)) ||
         (getUserData(request.auth.uid).role == 'DUENO' && request.resource.data.firmId == getUserData(request.auth.uid).firmId && request.resource.data.role == 'DEPENDIENTE' && isValidUser(request.resource.data))
       );
       allow delete: if isSignedIn() && (request.auth.uid == userId || isFirmOwner(resource.data.firmId));
+    }
+
+    match /pending_activations/{email} {
+      allow read: if isSignedIn() && (request.auth.token.email == email || getUserData(request.auth.uid).role == 'DUENO');
+      allow create, update: if isSignedIn() && getUserData(request.auth.uid).role == 'DUENO' && request.resource.data.email == email;
+      allow delete: if isSignedIn() && (request.auth.token.email == email || getUserData(request.auth.uid).role == 'DUENO');
     }
 
     match /firms/{firmId}/watchlist/{itemId} {

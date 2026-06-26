@@ -3,7 +3,7 @@ import { motion } from 'motion/react';
 import { 
   User, Mail, ShieldCheck, Clock, Settings, LogOut, Loader2, 
   Building, UserPlus, Phone, MapPin, Linkedin, Globe, Briefcase, 
-  Save, X, Key, Trash2, Eye, EyeOff, ShieldAlert, Check, Zap
+  Save, X, Key, Trash2, Eye, EyeOff, ShieldAlert, Check, Zap, Gift
 } from 'lucide-react';
 import { 
   updatePassword, 
@@ -11,7 +11,7 @@ import {
   EmailAuthProvider, 
   deleteUser 
 } from 'firebase/auth';
-import { doc, deleteDoc } from 'firebase/firestore';
+import { doc, deleteDoc, collection, query, where, getDocs, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import { UserProfile } from '../types';
 
@@ -50,6 +50,11 @@ export const Profile: React.FC<ProfileProps> = ({
   const [autoUpdateHour, setAutoUpdateHour] = React.useState(userProfile?.autoUpdateHour !== undefined ? String(userProfile.autoUpdateHour) : '5');
   const [saving, setSaving] = React.useState(false);
   const [showAllPlans, setShowAllPlans] = React.useState(false);
+
+  // Estados de activación de códigos
+  const [activationCode, setActivationCode] = React.useState('');
+  const [redeemingCode, setRedeemingCode] = React.useState(false);
+  const [localNotification, setLocalNotification] = React.useState<{ message: string; type: 'success' | 'error' } | null>(null);
 
   // Estados para el Modal de Seguridad
   const [showSecurityModal, setShowSecurityModal] = React.useState(false);
@@ -128,6 +133,76 @@ export const Profile: React.FC<ProfileProps> = ({
     }
   };
 
+  const handleRedeemCode = async () => {
+    if (!activationCode.trim()) return;
+    setRedeemingCode(true);
+    setLocalNotification(null);
+    try {
+      const q = query(
+        collection(db, 'activation_codes'),
+        where('code', '==', activationCode.trim())
+      );
+      const snap = await getDocs(q);
+      if (snap.empty) {
+        setLocalNotification({
+          message: 'Código de activación inválido o inexistente. Verifica e inténtalo de nuevo.',
+          type: 'error'
+        });
+        setRedeemingCode(false);
+        return;
+      }
+
+      const codeDoc = snap.docs[0];
+      const data = codeDoc.data();
+
+      if (data.used) {
+        setLocalNotification({
+          message: 'Este código ya ha sido utilizado anteriormente.',
+          type: 'error'
+        });
+        setRedeemingCode(false);
+        return;
+      }
+
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        setLocalNotification({
+          message: 'Inicia sesión para canjear tu código.',
+          type: 'error'
+        });
+        setRedeemingCode(false);
+        return;
+      }
+
+      // Mark the code as used in activation_codes
+      await updateDoc(doc(db, 'activation_codes', codeDoc.id), {
+        used: true,
+        usedBy: currentUser.uid,
+        usedByEmail: currentUser.email || 'desconocido',
+        usedAt: new Date().toISOString()
+      });
+
+      // Update the user's membership plan
+      await onUpdateProfile({
+        membership: data.plan
+      });
+
+      setLocalNotification({
+        message: `¡Felicidades! Has activado con éxito tu Plan ${data.plan.toUpperCase()}.`,
+        type: 'success'
+      });
+      setActivationCode('');
+    } catch (err: any) {
+      console.error(err);
+      setLocalNotification({
+        message: `Error al canjear código: ${err.message}`,
+        type: 'error'
+      });
+    } finally {
+      setRedeemingCode(false);
+    }
+  };
+
   const handleDeleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setSecError(null);
@@ -154,12 +229,22 @@ export const Profile: React.FC<ProfileProps> = ({
       const credential = EmailAuthProvider.credential(user.email, currentPassword);
       await reauthenticateWithCredential(user, credential);
 
-      // Eliminar de Firestore
       const userId = user.uid;
-      await deleteDoc(doc(db, 'users', userId));
+      if (userProfile?.role === 'DEPENDIENTE') {
+        // Para colaboradores, en lugar de eliminar el registro (lo cual causaría inconsistencia con Auth),
+        // desactivamos su perfil para que solo el dueño de la firma pueda reactivarlo.
+        await updateDoc(doc(db, 'users', userId), {
+          role: 'D_ELIMINADO',
+          firmId: null,
+          empresa: null
+        });
+      } else {
+        // Eliminar de Firestore para dueños
+        await deleteDoc(doc(db, 'users', userId));
 
-      // Eliminar de Auth
-      await deleteUser(user);
+        // Eliminar de Auth
+        await deleteUser(user);
+      }
 
       // Cerrar sesión y redireccionar
       onLogout();
@@ -348,208 +433,348 @@ export const Profile: React.FC<ProfileProps> = ({
           <div className="lg:col-span-2 space-y-6">
             {/* PANEL DE MEMBRESÍAS Y PLANES */}
             <div className={`border rounded-[32px] p-8 shadow-md relative overflow-hidden ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'}`}>
-              <div className="flex items-center justify-between mb-6">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <Zap className="w-5 h-5 text-amber-500 animate-pulse" />
-                    <h3 className={`text-lg font-black tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>Membresía y Planes</h3>
-                  </div>
-                  <p className="text-xs text-slate-500">Administra o simula el cambio de plan de tu despacho</p>
-                </div>
-                <div className={`px-4 py-1.5 rounded-2xl border text-xs font-black uppercase tracking-widest ${
-                  (userProfile?.membership || 'free') === 'free' 
-                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700' 
-                    : (userProfile?.membership || 'free') === 'premium'
-                      ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20'
-                      : (userProfile?.membership || 'free') === 'business'
-                        ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
-                        : 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20'
-                }`}>
-                  Plan Activo: {(userProfile?.membership || 'free').toUpperCase()}
-                </div>
-              </div>
+              {(() => {
+                const activeMembership = userProfile?.membership || 'free';
+                const planRanks: Record<string, number> = {
+                  free: 1,
+                  premium: 2,
+                  business: 3,
+                  total: 4
+                };
+                const activeRank = planRanks[activeMembership] || 1;
 
-              <div className={`grid gap-4 ${showAllPlans ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 md:grid-cols-3'}`}>
-                {/* PLAN FREE */}
-                <div className={`p-5 rounded-[24px] border flex flex-col justify-between transition-all ${
-                  (userProfile?.membership || 'free') === 'free'
-                    ? 'ring-2 ring-blue-600 bg-blue-50/10 border-blue-200 dark:border-blue-900/40'
-                    : 'bg-transparent border-slate-100 dark:border-slate-800'
-                }`}>
-                  <div className="space-y-3">
-                    <h4 className="text-sm font-black uppercase text-slate-400 tracking-wider">Plan Free</h4>
-                    <div className="flex items-baseline gap-1">
-                      <span className="text-2xl font-black">$0</span>
-                      <span className="text-[10px] text-slate-400 font-bold">COP / mes</span>
-                    </div>
-                    <ul className="space-y-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      <li className="flex items-center gap-1.5 text-blue-500">
-                        <Check className="w-3.5 h-3.5 shrink-0" /> Máx. 5 procesos.
-                      </li>
-                      <li className="flex items-center gap-1.5">
-                        <Check className="w-3.5 h-3.5 text-blue-500 shrink-0" /> 1 actualización manual diaria por proc.
-                      </li>
-                      <li className="flex items-center gap-1.5 text-slate-400/90 line-through">
-                        <X className="w-3.5 h-3.5 shrink-0" /> No reloads automáticos.
-                      </li>
-                      <li className="flex items-center gap-1.5 text-slate-400/90 line-through">
-                        <X className="w-3.5 h-3.5 shrink-0" /> Sin Calendario de vencimientos.
-                      </li>
-                    </ul>
-                  </div>
-                  <button
-                    disabled={(userProfile?.membership || 'free') === 'free'}
-                    onClick={() => onUpdateProfile({ membership: 'free' })}
-                    className={`w-full py-2.5 rounded-xl text-xs font-bold transition-all mt-4 ${
-                      (userProfile?.membership || 'free') === 'free'
-                        ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-default'
-                        : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-200 hover:bg-slate-300 dark:hover:bg-slate-750'
-                    }`}
-                  >
-                    {(userProfile?.membership || 'free') === 'free' ? 'Plan Activo' : 'Bajar a Free'}
-                  </button>
-                </div>
-
-                {/* PLAN PREMIUM */}
-                <div className={`p-5 rounded-[24px] border flex flex-col justify-between transition-all ${
-                  userProfile?.membership === 'premium'
-                    ? 'ring-2 ring-blue-600 bg-blue-50/10 border-blue-200 dark:border-blue-900/40'
-                    : 'bg-transparent border-slate-100 dark:border-slate-800'
-                }`}>
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h4 className="text-sm font-black uppercase text-blue-500 tracking-wider">Premium</h4>
-                      <span className="text-[8px] bg-blue-500 text-white font-black px-1.5 py-0.5 rounded uppercase">Popular</span>
-                    </div>
-                    <div className="flex items-baseline gap-1">
-                      <span className="text-2xl font-black">$49K</span>
-                      <span className="text-[10px] text-slate-400 font-bold">COP / mes</span>
-                    </div>
-                    <ul className="space-y-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      <li className="flex items-center gap-1.5 text-blue-500">
-                        <Check className="w-3.5 h-3.5 shrink-0" /> Máx. 50 procesos.
-                      </li>
-                      <li className="flex items-center gap-1.5 text-blue-500">
-                        <Check className="w-3.5 h-3.5 shrink-0" /> Sincronización diaria automática.
-                      </li>
-                      <li className="flex items-center gap-1.5 text-blue-500">
-                        <Check className="w-3.5 h-3.5 shrink-0" /> 25 actualizaciones manuales diarias.
-                      </li>
-                      <li className="flex items-center gap-1.5 text-blue-500">
-                        <Check className="w-3.5 h-3.5 shrink-0" /> Acceso Completo a Calendario.
-                      </li>
-                      <li className="flex items-center gap-1.5 text-slate-400/90 line-through">
-                        <X className="w-3.5 h-3.5 shrink-0" /> No panel de administración.
-                      </li>
-                    </ul>
-                  </div>
-                  <button
-                    disabled={userProfile?.membership === 'premium'}
-                    onClick={() => onUpdateProfile({ membership: 'premium' })}
-                    className={`w-full py-2.5 rounded-xl text-xs font-black uppercase transition-all mt-4 ${
-                      userProfile?.membership === 'premium'
-                        ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-default'
-                        : 'bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-500/10 active:scale-[0.98]'
-                    }`}
-                  >
-                    {userProfile?.membership === 'premium' ? 'Plan Activo' : 'Mejorar a Premium'}
-                  </button>
-                </div>
-
-                {/* PLAN BUSINESS */}
-                <div className={`p-5 rounded-[24px] border flex flex-col justify-between transition-all ${
-                  userProfile?.membership === 'business'
-                    ? 'ring-2 ring-blue-600 bg-blue-50/10 border-blue-200 dark:border-blue-900/40'
-                    : 'bg-transparent border-slate-100 dark:border-slate-800'
-                }`}>
-                  <div className="space-y-3">
-                    <h4 className="text-sm font-black uppercase text-emerald-500 tracking-wider">Business</h4>
-                    <div className="flex items-baseline gap-1">
-                      <span className="text-2xl font-black">$120K</span>
-                      <span className="text-[10px] text-slate-400 font-bold">COP / mes</span>
-                    </div>
-                    <ul className="space-y-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      <li className="flex items-center gap-1.5 text-blue-500">
-                        <Check className="w-3.5 h-3.5 shrink-0" /> Máx. 150 procesos.
-                      </li>
-                      <li className="flex items-center gap-1.5 text-blue-500">
-                        <Check className="w-3.5 h-3.5 shrink-0" /> Sincronizaciones ilimitadas.
-                      </li>
-                      <li className="flex items-center gap-1.5 text-blue-500">
-                        <Check className="w-3.5 h-3.5 shrink-0" /> Actualizaciones manuales ilimitadas.
-                      </li>
-                      <li className="flex items-center gap-1.5 text-blue-500 font-bold">
-                        <Check className="w-3.5 h-3.5 shrink-0" /> Máx. 2 colaboradores.
-                      </li>
-                      <li className="flex items-center gap-1.5 text-purple-500 font-black">
-                        <Check className="w-3.5 h-3.5 shrink-0" /> Panel corporativo completo.
-                      </li>
-                    </ul>
-                  </div>
-                  <button
-                    disabled={userProfile?.membership === 'business'}
-                    onClick={() => onUpdateProfile({ membership: 'business' })}
-                    className={`w-full py-2.5 rounded-xl text-xs font-black uppercase transition-all mt-4 ${
-                      userProfile?.membership === 'business'
-                        ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-default'
-                        : 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-500/15 active:scale-[0.98]'
-                    }`}
-                  >
-                    {userProfile?.membership === 'business' ? 'Plan Activo' : 'Mejorar a Business'}
-                  </button>
-                </div>
-
-                {/* PLAN TOTAL */}
-                {showAllPlans && (
-                  <div className={`p-5 rounded-[24px] border flex flex-col justify-between transition-all relative overflow-hidden ${
-                    userProfile?.membership === 'total'
-                      ? 'ring-2 ring-purple-600 bg-purple-50/10 border-purple-200 dark:border-purple-900/40 shadow-lg shadow-purple-500/5'
-                      : 'bg-transparent border-slate-150 dark:border-slate-800'
-                  }`}>
-                    <div className="absolute top-0 right-0 bg-gradient-to-l from-purple-600 to-indigo-600 text-white text-[7px] font-black px-2 py-0.5 rounded-bl uppercase tracking-widest">
-                      Full IA
-                    </div>
-                    <div className="space-y-3 pt-1">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-sm font-black uppercase text-purple-500 tracking-wider">Plan Total</h4>
-                        <span className="text-[8px] bg-purple-550 text-white font-black px-1.5 py-0.5 rounded uppercase">Elite Justi</span>
+                return (
+                  <>
+                    <div className="flex items-center justify-between mb-6">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <Zap className="w-5 h-5 text-amber-500 animate-pulse" />
+                          <h3 className={`text-lg font-black tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>Membresía y Planes</h3>
+                        </div>
+                        <p className="text-xs text-slate-500">Administra o simula el cambio de plan de tu despacho</p>
                       </div>
-                      <div className="flex items-baseline gap-1">
-                        <span className="text-2xl font-black">$429K</span>
-                        <span className="text-[10px] text-slate-400 font-bold">COP / mes</span>
+                      <div className={`px-4 py-1.5 rounded-2xl border text-xs font-black uppercase tracking-widest ${
+                        activeMembership === 'free' 
+                          ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 border-slate-200 dark:border-slate-700' 
+                          : activeMembership === 'premium'
+                            ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20'
+                            : activeMembership === 'business'
+                              ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20'
+                              : 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20'
+                      }`}>
+                        Plan Activo: {activeMembership.toUpperCase()}
                       </div>
-                      <ul className="space-y-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        <li className="flex items-center gap-1.5 text-purple-600 dark:text-purple-400 font-extrabold">
-                          <Check className="w-3.5 h-3.5 shrink-0" /> Expedientes Ilimitados.
-                        </li>
-                        <li className="flex items-center gap-1.5 text-blue-500">
-                          <Check className="w-3.5 h-3.5 shrink-0" /> Consultas Ilimitadas.
-                        </li>
-                        <li className="flex items-center gap-1.5 text-blue-500">
-                          <Check className="w-3.5 h-3.5 shrink-0" /> Reloads Ilimitados.
-                        </li>
-                        <li className="flex items-center gap-1.5 text-purple-500 font-bold">
-                          <Check className="w-3.5 h-3.5 shrink-0" /> Colaboradores infinitos.
-                        </li>
-                        <li className="flex items-center gap-1.5 text-indigo-550 dark:text-indigo-400">
-                          <Check className="w-3.5 h-3.5 shrink-0" /> Funciones de IA 🤖
-                        </li>
-                      </ul>
                     </div>
-                    <button
-                      disabled={userProfile?.membership === 'total'}
-                      onClick={() => onUpdateProfile({ membership: 'total' })}
-                      className={`w-full py-2.5 rounded-xl text-xs font-black uppercase transition-all mt-4 ${
-                        userProfile?.membership === 'total'
-                          ? 'bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-default'
-                          : 'bg-purple-650 hover:bg-purple-750 text-white shadow-md shadow-purple-500/15 active:scale-[0.98]'
-                      }`}
-                    >
-                      {userProfile?.membership === 'total' ? 'Plan Activo' : 'Mejorar a Total'}
-                    </button>
-                  </div>
-                )}
-              </div>
+
+                    {/* CANJEAR CÓDIGO DE ACTIVACIÓN */}
+                    <div className={`mb-6 p-6 rounded-[24px] border ${isDark ? 'bg-slate-900 bg-linear-to-b from-slate-900 to-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'} flex flex-col gap-4`}>
+                      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                        <div className="space-y-1">
+                          <h4 className="text-xs font-black uppercase tracking-wider text-blue-500 flex items-center gap-1.5">
+                            <Gift className="w-4 h-4 text-blue-500 animate-bounce" />
+                            ¿Tienes un código de activación?
+                          </h4>
+                          <p className="text-[11px] text-slate-500">Ingresa tu código único de un solo uso para activar tu plan de forma inmediata.</p>
+                        </div>
+                        <div className="flex gap-2 shrink-0 w-full md:w-auto">
+                          <input
+                            type="text"
+                            value={activationCode}
+                            onChange={(e) => setActivationCode(e.target.value.toUpperCase().trim())}
+                            placeholder="JUSTI-XXXX-XXXX"
+                            className={`px-4 py-2 text-xs font-mono font-bold uppercase tracking-wider rounded-xl border outline-hidden transition-all focus:ring-2 focus:ring-blue-500 md:w-56 flex-1 ${
+                              isDark ? 'bg-slate-800 border-slate-700 text-white placeholder-slate-500' : 'bg-white border-slate-200 text-slate-950 placeholder-slate-400'
+                            }`}
+                          />
+                          <button
+                            onClick={handleRedeemCode}
+                            disabled={redeemingCode || !activationCode}
+                            className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-black rounded-xl transition-all flex items-center gap-1.5 shrink-0 hover:scale-[1.02]"
+                          >
+                            {redeemingCode ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Gift className="w-4 h-4" />}
+                            <span>Canjear</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {localNotification && (
+                        <div className={`p-3 rounded-xl text-xs font-bold border flex items-center gap-2 ${
+                          localNotification.type === 'error'
+                            ? 'bg-red-500/10 border-red-500/20 text-red-500'
+                            : 'bg-emerald-500/10 border-emerald-500/20 text-emerald-500'
+                        }`}>
+                          <div className={`w-2 h-2 rounded-full ${localNotification.type === 'error' ? 'bg-red-500 animate-ping' : 'bg-emerald-500 animate-pulse'}`} />
+                          <span>{localNotification.message}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className={`grid gap-4 ${showAllPlans ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 md:grid-cols-3'}`}>
+                      {/* PLAN FREE */}
+                      <div className={`p-5 rounded-[24px] border flex flex-col justify-between transition-all ${
+                        activeMembership === 'free'
+                          ? 'ring-2 ring-blue-600 bg-blue-50/10 border-blue-200 dark:border-blue-900/40'
+                          : 'bg-transparent border-slate-100 dark:border-slate-800'
+                      }`}>
+                        <div className="space-y-3">
+                          <h4 className="text-sm font-black uppercase text-slate-400 tracking-wider">Plan Free</h4>
+                          <div className="flex items-baseline gap-1">
+                            <span className="text-2xl font-black">$0</span>
+                            <span className="text-[10px] text-slate-400 font-bold">COP / mes</span>
+                          </div>
+                          <ul className="space-y-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            <li className="flex items-center gap-1.5 text-blue-500">
+                              <Check className="w-3.5 h-3.5 shrink-0" /> Máx. 5 procesos.
+                            </li>
+                            <li className="flex items-center gap-1.5">
+                              <Check className="w-3.5 h-3.5 text-blue-500 shrink-0" /> 1 actualización manual diaria por proc.
+                            </li>
+                            <li className="flex items-center gap-1.5 text-slate-400/90 line-through">
+                              <X className="w-3.5 h-3.5 shrink-0" /> No reloads automáticos.
+                            </li>
+                            <li className="flex items-center gap-1.5 text-slate-400/90 line-through">
+                              <X className="w-3.5 h-3.5 shrink-0" /> Sin Calendario de vencimientos.
+                            </li>
+                          </ul>
+                        </div>
+                        {activeMembership === 'free' ? (
+                          <div className="w-full flex flex-col gap-2 mt-4">
+                            <button
+                              disabled
+                              className="w-full py-2.5 rounded-xl text-xs font-bold transition-all bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-default"
+                            >
+                              Plan Activo
+                            </button>
+                            <a
+                              href={`https://wa.me/573212921924?text=${encodeURIComponent(`Hola! Me gustaría solicitar la cancelación de mi cuenta de *Plan Free* en Justi Alert. Mi correo es: ${userProfile?.email || ''}`)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-center text-[11px] font-semibold text-rose-500 hover:text-rose-600 hover:underline block cursor-pointer"
+                            >
+                              Cancelar Servicio
+                            </a>
+                          </div>
+                        ) : (
+                          <a
+                            href={`https://wa.me/573212921924?text=${encodeURIComponent(`Hola! Me gustaría solicitar el cambio de mi cuenta (bajar de categoría) del *Plan ${activeMembership.toUpperCase()}* al *Plan Free* en Justi Alert. Mi correo es: ${userProfile?.email || ''}`)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full inline-block text-center py-2.5 rounded-xl text-xs font-bold transition-all mt-4 bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-200 hover:bg-slate-300 dark:hover:bg-slate-755 active:scale-[0.98]"
+                          >
+                            Bajar a Free
+                          </a>
+                        )}
+                      </div>
+
+                      {/* PLAN PREMIUM */}
+                      <div className={`p-5 rounded-[24px] border flex flex-col justify-between transition-all ${
+                        activeMembership === 'premium'
+                          ? 'ring-2 ring-blue-600 bg-blue-50/10 border-blue-200 dark:border-blue-900/40'
+                          : 'bg-transparent border-slate-100 dark:border-slate-800'
+                      }`}>
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between">
+                            <h4 className="text-sm font-black uppercase text-blue-500 tracking-wider">Premium</h4>
+                            <span className="text-[8px] bg-blue-500 text-white font-black px-1.5 py-0.5 rounded uppercase">Popular</span>
+                          </div>
+                          <div className="flex items-baseline gap-1">
+                            <span className="text-2xl font-black">$49K</span>
+                            <span className="text-[10px] text-slate-400 font-bold">COP / mes</span>
+                          </div>
+                          <ul className="space-y-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            <li className="flex items-center gap-1.5 text-blue-500">
+                              <Check className="w-3.5 h-3.5 shrink-0" /> Máx. 50 procesos.
+                            </li>
+                            <li className="flex items-center gap-1.5 text-blue-500">
+                              <Check className="w-3.5 h-3.5 shrink-0" /> Sincronización diaria automática.
+                            </li>
+                            <li className="flex items-center gap-1.5 text-blue-500">
+                              <Check className="w-3.5 h-3.5 shrink-0" /> 25 actualizaciones manuales diarias.
+                            </li>
+                            <li className="flex items-center gap-1.5 text-blue-500">
+                              <Check className="w-3.5 h-3.5 shrink-0" /> Acceso Completo a Calendario.
+                            </li>
+                            <li className="flex items-center gap-1.5 text-slate-400/90 line-through">
+                              <X className="w-3.5 h-3.5 shrink-0" /> No panel de administración.
+                            </li>
+                          </ul>
+                        </div>
+                        {activeMembership === 'premium' ? (
+                          <div className="w-full flex flex-col gap-1.5 mt-4">
+                            <button
+                              disabled
+                              className="w-full py-2.5 rounded-xl text-xs font-black uppercase transition-all bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-default"
+                            >
+                              Plan Activo
+                            </button>
+                            <a
+                              href={`https://wa.me/573212921924?text=${encodeURIComponent(`Hola! Me gustaría solicitar la cancelación de mi *Plan Premium* actual en Justi Alert para pasar al Plan Free. Mi correo de cuenta es: ${userProfile?.email || ''}`)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="w-full inline-block text-center py-1.5 rounded-xl text-[11px] font-bold text-red-500 hover:text-red-650 border border-dashed border-red-200 dark:border-red-900/40 hover:bg-red-50 dark:hover:bg-red-950/20 transition-all cursor-pointer"
+                            >
+                              Cancelar Plan
+                            </a>
+                          </div>
+                        ) : activeRank > 2 ? (
+                          <a
+                            href={`https://wa.me/573212921924?text=${encodeURIComponent(`Hola! Me gustaría solicitar el cambio de mi cuenta (bajar de categoría) del *Plan ${activeMembership.toUpperCase()}* al *Plan Premium* en Justi Alert. Mi correo es: ${userProfile?.email || ''}`)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full inline-block text-center py-2.5 rounded-xl text-xs font-bold transition-all mt-4 bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-200 hover:bg-slate-300 dark:hover:bg-slate-755 active:scale-[0.98]"
+                          >
+                            Bajar a Premium
+                          </a>
+                        ) : (
+                          <a
+                            href={`https://wa.me/573212921924?text=${encodeURIComponent(`Hola! Me gustaría adquirir o mejorar mi cuenta al *Plan Premium* en Justi Alert. Mi correo es: ${userProfile?.email || ''}`)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full inline-block text-center py-2.5 rounded-xl text-xs font-black uppercase transition-all mt-4 bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-500/10 active:scale-[0.98]"
+                          >
+                            Mejorar a Premium
+                          </a>
+                        )}
+                      </div>
+
+                      {/* PLAN BUSINESS */}
+                      <div className={`p-5 rounded-[24px] border flex flex-col justify-between transition-all ${
+                        activeMembership === 'business'
+                          ? 'ring-2 ring-blue-600 bg-blue-50/10 border-blue-200 dark:border-blue-900/40'
+                          : 'bg-transparent border-slate-100 dark:border-slate-800'
+                      }`}>
+                        <div className="space-y-3">
+                          <h4 className="text-sm font-black uppercase text-emerald-500 tracking-wider">Business</h4>
+                          <div className="flex items-baseline gap-1">
+                            <span className="text-2xl font-black">$120K</span>
+                            <span className="text-[10px] text-slate-400 font-bold">COP / mes</span>
+                          </div>
+                          <ul className="space-y-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                            <li className="flex items-center gap-1.5 text-blue-500">
+                              <Check className="w-3.5 h-3.5 shrink-0" /> Máx. 150 procesos.
+                            </li>
+                            <li className="flex items-center gap-1.5 text-blue-500">
+                              <Check className="w-3.5 h-3.5 shrink-0" /> Sincronizaciones ilimitadas.
+                            </li>
+                            <li className="flex items-center gap-1.5 text-blue-500">
+                              <Check className="w-3.5 h-3.5 shrink-0" /> Actualizaciones manuales ilimitadas.
+                            </li>
+                            <li className="flex items-center gap-1.5 text-blue-500 font-bold">
+                              <Check className="w-3.5 h-3.5 shrink-0" /> Máx. 2 colaboradores.
+                            </li>
+                            <li className="flex items-center gap-1.5 text-purple-500 font-black">
+                              <Check className="w-3.5 h-3.5 shrink-0" /> Panel corporativo completo.
+                            </li>
+                          </ul>
+                        </div>
+                        {activeMembership === 'business' ? (
+                          <div className="w-full flex flex-col gap-1.5 mt-4">
+                            <button
+                              disabled
+                              className="w-full py-2.5 rounded-xl text-xs font-black uppercase transition-all bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-default"
+                            >
+                              Plan Activo
+                            </button>
+                            <a
+                              href={`https://wa.me/573212921924?text=${encodeURIComponent(`Hola! Me gustaría solicitar la cancelación de mi *Plan Business* actual en Justi Alert para pasar al Plan Free. Mi correo de cuenta es: ${userProfile?.email || ''}`)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="w-full inline-block text-center py-1.5 rounded-xl text-[11px] font-bold text-red-500 hover:text-red-650 border border-dashed border-red-200 dark:border-red-900/40 hover:bg-red-50 dark:hover:bg-red-950/20 transition-all cursor-pointer"
+                            >
+                              Cancelar Plan
+                            </a>
+                          </div>
+                        ) : activeRank > 3 ? (
+                          <a
+                            href={`https://wa.me/573212921924?text=${encodeURIComponent(`Hola! Me gustaría solicitar el cambio de mi cuenta (bajar de categoría) del *Plan ${activeMembership.toUpperCase()}* al *Plan Business* en Justi Alert. Mi correo es: ${userProfile?.email || ''}`)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full inline-block text-center py-2.5 rounded-xl text-xs font-bold transition-all mt-4 bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-200 hover:bg-slate-300 dark:hover:bg-slate-755 active:scale-[0.98]"
+                          >
+                            Bajar a Business
+                          </a>
+                        ) : (
+                          <a
+                            href={`https://wa.me/573212921924?text=${encodeURIComponent(`Hola! Me gustaría adquirir o mejorar mi cuenta al *Plan Business* en Justi Alert. Mi correo es: ${userProfile?.email || ''}`)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="w-full inline-block text-center py-2.5 rounded-xl text-xs font-black uppercase transition-all mt-4 bg-emerald-600 hover:bg-emerald-700 text-white shadow-md shadow-emerald-500/15 active:scale-[0.98]"
+                          >
+                            Mejorar a Business
+                          </a>
+                        )}
+                      </div>
+
+                      {/* PLAN TOTAL */}
+                      {showAllPlans && (
+                        <div className={`p-5 rounded-[24px] border flex flex-col justify-between transition-all relative overflow-hidden ${
+                          activeMembership === 'total'
+                            ? 'ring-2 ring-purple-600 bg-purple-50/10 border-purple-200 dark:border-purple-900/40 shadow-lg shadow-purple-500/5'
+                            : 'bg-transparent border-slate-150 dark:border-slate-800'
+                        }`}>
+                          <div className="absolute top-0 right-0 bg-gradient-to-l from-purple-600 to-indigo-600 text-white text-[7px] font-black px-2 py-0.5 rounded-bl uppercase tracking-widest">
+                            Full IA
+                          </div>
+                          <div className="space-y-3 pt-1">
+                            <div className="flex items-center justify-between">
+                              <h4 className="text-sm font-black uppercase text-purple-500 tracking-wider">Plan Total</h4>
+                              <span className="text-[8px] bg-purple-550 text-white font-black px-1.5 py-0.5 rounded uppercase">Elite Justi</span>
+                            </div>
+                            <div className="flex items-baseline gap-1">
+                              <span className="text-2xl font-black">$429K</span>
+                              <span className="text-[10px] text-slate-400 font-bold">COP / mes</span>
+                            </div>
+                            <ul className="space-y-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                              <li className="flex items-center gap-1.5 text-purple-600 dark:text-purple-400 font-extrabold">
+                                <Check className="w-3.5 h-3.5 shrink-0" /> Expedientes Ilimitados.
+                              </li>
+                              <li className="flex items-center gap-1.5 text-blue-500">
+                                <Check className="w-3.5 h-3.5 shrink-0" /> Consultas Ilimitadas.
+                              </li>
+                              <li className="flex items-center gap-1.5 text-blue-500">
+                                <Check className="w-3.5 h-3.5 shrink-0" /> Reloads Ilimitados.
+                              </li>
+                              <li className="flex items-center gap-1.5 text-purple-500 font-bold">
+                                <Check className="w-3.5 h-3.5 shrink-0" /> Colaboradores infinitos.
+                              </li>
+                              <li className="flex items-center gap-1.5 text-indigo-550 dark:text-indigo-400">
+                                <Check className="w-3.5 h-3.5 shrink-0" /> Funciones de IA 🤖
+                              </li>
+                            </ul>
+                          </div>
+                          {activeMembership === 'total' ? (
+                            <div className="w-full flex flex-col gap-1.5 mt-4">
+                              <button
+                                disabled
+                                className="w-full py-2.5 rounded-xl text-xs font-black uppercase transition-all bg-slate-100 dark:bg-slate-800 text-slate-400 cursor-default"
+                              >
+                                Plan Activo
+                              </button>
+                              <a
+                                href={`https://wa.me/573212921924?text=${encodeURIComponent(`Hola! Me gustaría solicitar la cancelación de mi *Plan Total* actual en Justi Alert para pasar al Plan Free. Mi correo de cuenta es: ${userProfile?.email || ''}`)}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="w-full inline-block text-center py-1.5 rounded-xl text-[11px] font-bold text-red-500 hover:text-red-650 border border-dashed border-red-200 dark:border-red-900/40 hover:bg-red-50 dark:hover:bg-red-950/20 transition-all cursor-pointer"
+                              >
+                                Cancelar Plan
+                              </a>
+                            </div>
+                          ) : (
+                            <a
+                              href={`https://wa.me/573212921924?text=${encodeURIComponent(`Hola! Me gustaría adquirir o mejorar mi cuenta al *Plan Total* en Justi Alert. Mi correo es: ${userProfile?.email || ''}`)}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="w-full inline-block text-center py-2.5 rounded-xl text-xs font-black uppercase transition-all mt-4 bg-purple-650 hover:bg-purple-750 text-white shadow-md shadow-purple-500/15 active:scale-[0.98]"
+                            >
+                              Mejorar a Total
+                            </a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
 
               {/* TOGGLE EXPAND BUTTON */}
               <div className="mt-6 flex justify-center">

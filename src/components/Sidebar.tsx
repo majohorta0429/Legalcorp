@@ -29,7 +29,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const isDark = userProfile?.theme === 'dark';
 
   return (
-    <aside className={`w-64 flex flex-col border-r print:hidden shrink-0 transition-colors duration-300 ${isDark ? 'bg-slate-900 border-slate-800 text-white' : 'bg-slate-900 border-slate-800 text-white'}`}>
+    <aside className={`w-64 flex flex-col border-r print:hidden shrink-0 transition-colors duration-300 ${isDark ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-800'}`}>
       <div className="p-6">
         <div 
           className="flex items-center gap-3 mb-8 cursor-pointer hover:opacity-80 transition-opacity"
@@ -45,7 +45,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button 
             onClick={() => setView('dashboard')}
             className={`w-full flex items-center gap-3 px-3 py-2 rounded-md transition-colors ${
-              view === 'dashboard' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800'
+              view === 'dashboard' 
+                ? 'bg-blue-600 text-white' 
+                : isDark 
+                  ? 'text-slate-400 hover:bg-slate-800 hover:text-white' 
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
             <Layout className="w-4 h-4" />
@@ -54,7 +58,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button 
             onClick={() => { setView('search'); }}
             className={`w-full items-center gap-3 px-3 py-2 rounded-md transition-colors ${
-              view === 'search' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800'
+              view === 'search' 
+                ? 'bg-blue-600 text-white' 
+                : isDark 
+                  ? 'text-slate-400 hover:bg-slate-800 hover:text-white' 
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             } ${canManage ? 'flex' : 'hidden'}`}
           >
             <Search className="w-4 h-4" />
@@ -63,7 +71,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button 
             onClick={() => setView('processes')}
             className={`w-full flex items-center gap-3 px-3 py-2 rounded-md transition-colors ${
-              view === 'processes' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800'
+              view === 'processes' 
+                ? 'bg-blue-600 text-white' 
+                : isDark 
+                  ? 'text-slate-400 hover:bg-slate-800 hover:text-white' 
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
             <Gavel className="w-4 h-4" />
@@ -72,7 +84,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button 
             onClick={() => setView('calendar')}
             className={`w-full flex items-center gap-3 px-3 py-2 rounded-md transition-colors ${
-              view === 'calendar' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800'
+              view === 'calendar' 
+                ? 'bg-blue-600 text-white' 
+                : isDark 
+                  ? 'text-slate-400 hover:bg-slate-800 hover:text-white' 
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
             <Calendar className="w-4 h-4" />
@@ -81,12 +97,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button 
             onClick={() => setView('admin_management')}
             className={`w-full items-center gap-3 px-3 py-2 rounded-md transition-colors ${
-              view === 'admin_management' ? 'bg-blue-600 text-white' : 'text-slate-400 hover:bg-slate-800'
+              view === 'admin_management' 
+                ? 'bg-blue-600 text-white' 
+                : isDark 
+                  ? 'text-slate-400 hover:bg-slate-800 hover:text-white' 
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             } ${canManage && ((userProfile?.membership || 'free') === 'business' || (userProfile?.membership || 'free') === 'total') ? 'flex' : 'hidden'}`}
           >
             <Users className="w-4 h-4" />
             <span className="text-sm font-medium">Administración</span>
           </button>
+          
+          {(userProfile?.email === 'otorresmacias0609@gmail.com' || userProfile?.email === 'terecomiendaoscar@gmail.com') && (
+            <button 
+              onClick={() => setView('super_admin')}
+              className={`w-full flex items-center gap-3 px-3 py-2 rounded-md transition-colors ${
+                view === 'super_admin' 
+                  ? 'bg-blue-600 text-white' 
+                  : isDark 
+                    ? 'text-slate-400 hover:bg-slate-800 hover:text-white' 
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <Shield className="w-4 h-4 text-amber-500 animate-pulse" />
+              <span className="text-sm font-bold text-amber-500">Control Admin</span>
+            </button>
+          )}
         </nav>
 
         <nav className="space-y-1 flex-1 overflow-y-auto max-h-[calc(100vh-450px)] scrollbar-hide">
@@ -110,8 +146,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onClick={() => loadDetails(item)}
                     className={`group flex items-center justify-between px-3 py-2 rounded-md cursor-pointer transition-colors ${
                       activeProcess?.idProceso === item.idProceso 
-                        ? 'bg-blue-600/10 text-blue-400' 
-                        : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                        ? isDark 
+                          ? 'bg-blue-600/10 text-blue-400' 
+                          : 'bg-blue-50 text-blue-600 font-semibold' 
+                        : isDark 
+                          ? 'text-slate-400 hover:bg-slate-800 hover:text-slate-200' 
+                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                     }`}
                   >
                     <div className="flex flex-col min-w-0">
@@ -123,7 +163,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           {item.customSubtitle}
                         </span>
                       )}
-                      <span className={`text-[11px] font-medium truncate ${activeProcess?.idProceso === item.idProceso ? 'text-blue-400' : 'text-slate-500'}`}>
+                      <span className={`text-[11px] font-medium truncate ${
+                        activeProcess?.idProceso === item.idProceso 
+                          ? isDark ? 'text-blue-400' : 'text-blue-600' 
+                          : 'text-slate-500'
+                      }`}>
                         {item.data.claseProceso}
                       </span>
                     </div>
@@ -151,11 +195,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       <div className="mt-auto space-y-0">
-        <div className="px-6 py-4 flex items-center justify-between border-t border-slate-800 bg-slate-900/30">
+        <div className={`px-6 py-4 flex items-center justify-between border-t transition-colors duration-300 ${
+          isDark ? 'border-slate-800 bg-slate-900/30' : 'border-slate-200 bg-slate-50'
+        }`}>
           <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Modo {isDark ? 'Oscuro' : 'Clásico'}</span>
           <button 
             onClick={onToggleTheme}
-            className={`w-10 h-6 rounded-full p-1 transition-colors duration-300 flex items-center ${isDark ? 'bg-blue-600' : 'bg-slate-700'}`}
+            className={`w-10 h-6 rounded-full p-1 transition-colors duration-300 flex items-center ${isDark ? 'bg-blue-600' : 'bg-slate-300'}`}
           >
             <motion.div 
               animate={{ x: isDark ? 16 : 0 }}
@@ -166,9 +212,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        <div className="p-6 border-t border-slate-800 bg-slate-900/50 cursor-pointer hover:bg-slate-800 transition-colors" onClick={() => setView('profile')}>
+        <div 
+          onClick={() => setView('profile')}
+          className={`p-6 border-t cursor-pointer transition-colors ${
+            isDark 
+              ? 'border-slate-800 bg-slate-900/50 hover:bg-slate-800 text-white' 
+              : 'border-slate-200 bg-slate-50/50 hover:bg-slate-100 text-slate-800'
+          }`}
+        >
           <div className="flex items-center gap-3">
-            <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm shrink-0 ${userProfile?.role === 'DUENO' ? 'bg-blue-600' : 'bg-amber-600'}`}>
+            <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm shrink-0 ${userProfile?.role === 'DUENO' ? 'bg-blue-600 text-white' : 'bg-amber-600 text-white'}`}>
               {userProfile?.nombre?.charAt(0) || 'U'}
             </div>
             <div className="min-w-0">
@@ -180,7 +233,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <div 
           onClick={() => setView('support')}
-          className={`flex items-center gap-3 px-6 py-4 cursor-pointer border-t border-slate-800 hover:bg-slate-800 transition-all ${view === 'support' ? 'bg-blue-600/10 text-blue-400' : 'text-slate-400'}`}
+          className={`flex items-center gap-3 px-6 py-4 cursor-pointer border-t transition-all ${
+            isDark 
+              ? 'border-slate-800 hover:bg-slate-800' 
+              : 'border-slate-200 hover:bg-slate-100'
+          } ${
+            view === 'support' 
+              ? isDark ? 'bg-blue-600/10 text-blue-400' : 'bg-blue-50 text-blue-600 font-semibold' 
+              : isDark ? 'text-slate-400' : 'text-slate-600'
+          }`}
         >
           <LifeBuoy className="w-4 h-4" />
           <span className="text-[10px] font-bold uppercase tracking-widest">Soporte Técnico</span>

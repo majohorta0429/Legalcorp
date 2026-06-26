@@ -94,3 +94,14 @@ export interface NotificationItem {
   refId?: string;
   radicacion?: string;
 }
+
+export interface ActivationCode {
+  id?: string;
+  code: string;
+  plan: 'premium' | 'business' | 'total';
+  used: boolean;
+  usedBy?: string;
+  usedByEmail?: string;
+  createdAt: string;
+  usedAt?: string;
+}

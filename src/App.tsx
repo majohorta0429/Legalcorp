@@ -13,7 +13,8 @@ import {
   Clock,
   Sparkles,
   Check,
-  LogOut
+  LogOut,
+  User
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { WatchlistItem, Actuacion, UserProfile, UserRole, CalendarEvent, NotificationItem } from './types';
@@ -55,8 +56,9 @@ import { CalendarView } from './components/CalendarView';
 import { AdminManagement } from './components/AdminManagement';
 import { OnboardingModal } from './components/OnboardingModal';
 import { CookieBanner } from './components/CookieBanner';
+import { SuperAdminPanel } from './components/SuperAdminPanel';
 
-type ViewMode = 'landing' | 'dashboard' | 'search' | 'details' | 'profile' | 'auth' | 'support' | 'processes' | 'calendar' | 'admin_management';
+type ViewMode = 'landing' | 'dashboard' | 'search' | 'details' | 'profile' | 'auth' | 'support' | 'processes' | 'calendar' | 'admin_management' | 'super_admin';
 
 /**
  * App Main Component
@@ -97,6 +99,9 @@ export default function App() {
   const setView = (newView: ViewMode | ((prev: ViewMode) => ViewMode)) => {
     setViewInternal((prev) => {
       const resolvedView = typeof newView === 'function' ? newView(prev) : newView;
+      if (resolvedView === 'super_admin' && userProfile?.email !== 'otorresmacias0609@gmail.com' && userProfile?.email !== 'terecomiendaoscar@gmail.com') {
+        return 'dashboard';
+      }
       if (resolvedView === 'calendar' && (userProfile?.membership || 'free') === 'free') {
         const msg = 'Función de Plan Premium: El Calendario de vencimientos está disponible únicamente a partir del Plan Premium o Business. Por favor actualice su plan en Perfil.';
         setNotification({ message: msg, type: 'error' });
@@ -110,6 +115,13 @@ export default function App() {
       return resolvedView;
     });
   };
+
+  // Safe redirect hook for super_admin access
+  useEffect(() => {
+    if (userProfile && view === 'super_admin' && userProfile.email !== 'otorresmacias0609@gmail.com' && userProfile.email !== 'terecomiendaoscar@gmail.com') {
+      setViewInternal('dashboard');
+    }
+  }, [userProfile, view]);
 
   // Auto-clear notifications
   useEffect(() => {
@@ -188,15 +200,63 @@ export default function App() {
 
         // Use onSnapshot for real-time profile updates and better resilience
         profileUnsubscribe = onSnapshot(doc(db, 'users', user.uid), 
-          (docSnap) => {
+          async (docSnap) => {
             if (docSnap.exists()) {
               const profileData = docSnap.data() as UserProfile;
-              setUserProfile(profileData);
-              setView(prev => (prev === 'auth' || prev === 'landing') ? 'dashboard' : prev);
+              if (profileData.role === 'D_ELIMINADO' as any) {
+                await signOut(auth);
+                setUserProfile(null);
+                setError('Tu usuario ha sido retirado de la firma por el administrador. Contacta con el dueño de tu firma para restablecer tu acceso.');
+                setView('auth');
+              } else {
+                setUserProfile(profileData);
+                setView(prev => (prev === 'auth' || prev === 'landing') ? 'dashboard' : prev);
+              }
             } else {
+              // No tiene perfil en 'users', verifiquemos si tiene una pre-activación autorizada por el dueño de la firma
+              if (user.email) {
+                try {
+                  const pendingRef = doc(db, 'pending_activations', user.email.toLowerCase());
+                  const pendingSnap = await getDoc(pendingRef);
+                  if (pendingSnap.exists()) {
+                    const pendingData = pendingSnap.data();
+                    const newProfile: UserProfile = {
+                      nombre: pendingData.nombre,
+                      cargo: pendingData.cargo,
+                      email: user.email.toLowerCase(),
+                      role: 'DEPENDIENTE',
+                      firmId: pendingData.firmId,
+                      empresa: pendingData.empresa,
+                      theme: 'light',
+                      loginHistory: [],
+                      needsOnboarding: true,
+                      permissions: {
+                        canCreateManual: true,
+                        canDeleteProcesses: false,
+                        canEditNotes: true,
+                        canToggleVisibility: true,
+                        canCreateTags: true
+                      }
+                    };
+                    // Crear el perfil real en firestore
+                    await setDoc(doc(db, 'users', user.uid), newProfile);
+                    // Eliminar la pre-activación temporal
+                    await deleteDoc(pendingRef);
+                    
+                    setUserProfile(newProfile);
+                    setView('dashboard');
+                    setAuthLoading(false);
+                    return; // Terminado con éxito
+                  }
+                } catch (err) {
+                  console.error("Error processing pending activation:", err);
+                }
+              }
+
+              await signOut(auth);
               setUserProfile(null);
-              // If logged in but no profile, redirect to profile setup
-              setView('profile');
+              setError('No posees un perfil activo en la base de datos de ninguna firma. Solicita al administrador de la firma que te registre desde su panel o autorice tu pre-activación.');
+              setView('auth');
             }
             setAuthLoading(false);
           },
@@ -448,25 +508,112 @@ export default function App() {
       setEmployeeData({ email: '', password: '', nombre: '', cargo: '' });
       setNotification({ message: '¡Dependiente creado con éxito!', type: 'success' });
     } catch (err: any) {
-      setNotification({ message: `Error al crear dependiente: ${err.message}`, type: 'error' });
+      const isEmailInUse = err.code === 'auth/email-already-in-use' || 
+                           (err.message && err.message.includes('auth/email-already-in-use')) ||
+                           (err.message && err.message.includes('email-already-in-use'));
+      
+      if (isEmailInUse) {
+        try {
+          const qEmail = query(collection(db, 'users'), where('email', '==', employeeData.email.trim().toLowerCase()));
+          const snap = await getDocs(qEmail);
+          
+          if (!snap.empty) {
+            const userDoc = snap.docs[0];
+            const userData = userDoc.data();
+            
+            if (userData.firmId === userProfile.firmId && userData.role !== 'D_ELIMINADO') {
+              setNotification({ 
+                message: `El correo electrónico ya pertenece a un colaborador activo de tu firma (${userData.nombre || ''}).`, 
+                type: 'error' 
+              });
+            } else {
+              // Reactivar o Vincular
+              await setDoc(doc(db, 'users', userDoc.id), {
+                role: 'DEPENDIENTE',
+                firmId: userProfile.firmId,
+                empresa: userProfile.empresa,
+                needsOnboarding: true,
+                permissions: {
+                  canCreateManual: true,
+                  canDeleteProcesses: false,
+                  canEditNotes: true,
+                  canToggleVisibility: true,
+                  canCreateTags: true
+                }
+              }, { merge: true });
+              
+              setNotification({ 
+                message: userData.role === 'D_ELIMINADO'
+                  ? `¡El colaborador retirado, ${userData.nombre || employeeData.nombre}, ha sido REACTIVADO con éxito en tu firma!`
+                  : `¡El dependiente ${userData.nombre || employeeData.nombre} ha sido vinculado con éxito a tu firma!`, 
+                type: 'success' 
+              });
+              setEmployeeData({ email: '', password: '', nombre: '', cargo: '' });
+            }
+          } else {
+            // El usuario existe en Auth pero no tiene profile en firestore.
+            // Creamos una pre-activación autorizada de forma segura.
+            const emailKey = employeeData.email.trim().toLowerCase();
+            await setDoc(doc(db, 'pending_activations', emailKey), {
+              nombre: employeeData.nombre.trim() || 'Nuevo Colaborador',
+              cargo: employeeData.cargo.trim() || 'Dependiente',
+              firmId: userProfile.firmId,
+              empresa: userProfile.empresa,
+              email: emailKey,
+              createdAt: serverTimestamp()
+            });
+            
+            setNotification({ 
+              message: `¡Acceso autorizado! Se ha creado una pre-activación para '${employeeData.email}'. El colaborador ya puede iniciar sesión en la plataforma y su perfil se creará de forma automática.`, 
+              type: 'success' 
+            });
+            setEmployeeData({ email: '', password: '', nombre: '', cargo: '' });
+          }
+        } catch (innerErr: any) {
+          console.error("Error internally handling existing account registration:", innerErr);
+          setNotification({ message: `Error al crear dependiente: ${err.message}`, type: 'error' });
+        }
+      } else {
+        setNotification({ message: `Error al crear dependiente: ${err.message}`, type: 'error' });
+      }
     } finally {
       setCreatingEmployee(false);
     }
   };
 
   const updateProfile = async (newProfileFields: Partial<UserProfile>) => {
-    if (!fbUser || !userProfile) return;
+    if (!fbUser) return;
     try {
+      // Si el perfil es null, lo inicializamos (útil si fue eliminado de Firestore pero no de Auth)
       const updatedProfile = {
-        ...userProfile,
+        nombre: newProfileFields.nombre || fbUser.displayName || 'Usuario sin nombre',
+        empresa: newProfileFields.empresa || 'Firma sin nombre',
+        cargo: newProfileFields.cargo || 'Abogado',
+        role: newProfileFields.role || 'DUENO',
+        firmId: newProfileFields.firmId || '',
+        email: fbUser.email || '',
+        theme: 'light',
+        membership: 'free',
+        ...(userProfile || {}),
         ...newProfileFields
-      };
+      } as UserProfile;
+
+      // Si no tiene firmId, creamos una firma nueva
+      if (!updatedProfile.firmId) {
+        const firmRef = await addDoc(collection(db, 'firms'), {
+          name: updatedProfile.empresa,
+          ownerUid: fbUser.uid,
+          createdAt: serverTimestamp()
+        });
+        updatedProfile.firmId = firmRef.id;
+      }
+
       await setDoc(doc(db, 'users', fbUser.uid), updatedProfile);
       setUserProfile(updatedProfile);
-      setNotification({ message: 'Perfil actualizado con éxito', type: 'success' });
+      setNotification({ message: 'Perfil guardado con éxito', type: 'success' });
     } catch (err: any) {
       console.error(err);
-      setNotification({ message: `Error al actualizar perfil: ${err.message}`, type: 'error' });
+      setNotification({ message: `Error al actualizar/crear perfil: ${err.message}`, type: 'error' });
       throw err;
     }
   };
@@ -1579,7 +1726,7 @@ export default function App() {
                 onUpdateSubtitle={updateProcessSubtitle}
               />
             )}
-            {view === 'profile' && (
+            {view === 'profile' && userProfile && (
               <Profile 
                 userProfile={userProfile} onLogout={handleLogout} 
                 registerEmployee={registerEmployee} employeeData={employeeData} 
@@ -1604,6 +1751,12 @@ export default function App() {
               <AdminManagement 
                 userProfile={userProfile} 
                 watchlist={watchlist} 
+                isDark={isDark} 
+              />
+            )}
+            {view === 'super_admin' && (
+              <SuperAdminPanel 
+                userProfile={userProfile} 
                 isDark={isDark} 
               />
             )}

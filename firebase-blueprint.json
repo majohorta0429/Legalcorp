@@ -19,11 +19,11 @@
         "nombre": { "type": "string" },
         "empresa": { "type": "string" },
         "cargo": { "type": "string" },
-        "role": { "type": "string", "enum": ["DUENO", "DEPENDIENTE"] },
+        "role": { "type": "string", "enum": ["DUENO", "DEPENDIENTE", "D_ELIMINADO"] },
         "firmId": { "type": "string" },
         "email": { "type": "string", "format": "email" }
       },
-      "required": ["nombre", "empresa", "cargo", "role", "firmId", "email"]
+      "required": ["nombre", "email"]
     },
     "WatchlistItem": {
       "title": "Watchlist Item",
@@ -72,9 +72,46 @@
         "radicacion": { "type": "string" }
       },
       "required": ["message", "type"]
+    },
+    "ActivationCode": {
+      "title": "Activation Code",
+      "description": "Secure, single-use subscription activation code",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "plan": { "type": "string", "enum": ["premium", "business", "total"] },
+        "used": { "type": "boolean" },
+        "usedBy": { "type": "string" },
+        "usedByEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "usedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "plan", "used", "createdAt"]
+    },
+    "PendingActivation": {
+      "title": "Pending Activation",
+      "description": "Authorized pre-activations for collaborators before they register their profile",
+      "type": "object",
+      "properties": {
+        "nombre": { "type": "string" },
+        "cargo": { "type": "string" },
+        "firmId": { "type": "string" },
+        "empresa": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nombre", "cargo", "firmId", "empresa", "email"]
     }
   },
   "firestore": {
+    "activation_codes/{codeId}": {
+      "schema": "ActivationCode",
+      "description": "Secure subscription activation codes"
+    },
+    "pending_activations/{email}": {
+      "schema": "PendingActivation",
+      "description": "Pre-approved collaborator activations list"
+    },
     "firms/{firmId}": {
       "schema": "Firm",
       "description": "Collection of law firms"
